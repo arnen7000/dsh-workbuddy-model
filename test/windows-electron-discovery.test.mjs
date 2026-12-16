@@ -6,7 +6,7 @@
 // dirs and neutral placeholder paths — no machine-specific absolute paths.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,9 +31,17 @@ function makeRoot(prefix = "wbm-discovery-") {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+/** Mark a fake exe executable. Linux runners need this for X_OK checks. */
+function markExecutable(file) {
+  try { chmodSync(file, 0o755); } catch {}
+  return file;
+}
+
 /** Create a legacy layout: `<root>\workbuddy.exe` + version + resources. */
 function makeLegacyInstall(root, version = "5.8.4") {
-  writeFileSync(join(root, "workbuddy.exe"), "fake-binary");
+  const exe = join(root, "workbuddy.exe");
+  writeFileSync(exe, "fake-binary");
+  markExecutable(exe);
   writeFileSync(join(root, "version"), version);
   mkdirSync(join(root, "resources"));
   writeFileSync(join(root, "resources", "app.asar"), "fake-asar");
@@ -45,6 +53,7 @@ function makeVersionFolder(root, version) {
   const folder = join(root, "versions", version);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "workbuddy-app.exe"), "fake-binary");
+  markExecutable(join(folder, "workbuddy-app.exe"));
   writeFileSync(join(folder, "version"), "37.10.3-43"); // at-rest Electron version, not the client version
   mkdirSync(join(folder, "resources"));
   writeFileSync(join(folder, "resources", "app.asar"), "fake-asar");
@@ -55,6 +64,7 @@ function makeVersionFolder(root, version) {
 function makeLauncher(root) {
   const launcher = join(root, "WorkBuddy.exe");
   writeFileSync(launcher, "fake-launcher");
+  markExecutable(launcher);
   return launcher;
 }
 
@@ -88,7 +98,9 @@ async function discover(records, overrides = {}) {
   }
 }
 
-test("legacy layout: exe beside version + app.asar is still accepted", () => {
+const winTest = process.platform === "win32" ? test : test.skip;
+
+winTest("legacy layout: exe beside version + app.asar is still accepted", () => {
   const root = makeRoot();
   try {
     const exe = makeLegacyInstall(root);
@@ -99,7 +111,7 @@ test("legacy layout: exe beside version + app.asar is still accepted", () => {
   }
 });
 
-test("new versioned layout: launcher resolves to versions/<v>/workbuddy-app.exe", () => {
+winTest("new versioned layout: launcher resolves to versions/<v>/workbuddy-app.exe", () => {
   const root = makeRoot();
   try {
     const launcher = makeLauncher(root);
@@ -112,7 +124,7 @@ test("new versioned layout: launcher resolves to versions/<v>/workbuddy-app.exe"
   }
 });
 
-test("activation.record selects the healthy older folder over a higher version", () => {
+winTest("activation.record selects the healthy older folder over a higher version", () => {
   const root = makeRoot();
   try {
     const launcher = makeLauncher(root);
@@ -127,7 +139,7 @@ test("activation.record selects the healthy older folder over a higher version",
   }
 });
 
-test("no activation.record: highest numeric version folder wins", () => {
+winTest("no activation.record: highest numeric version folder wins", () => {
   const root = makeRoot();
   try {
     const launcher = makeLauncher(root);
@@ -141,7 +153,7 @@ test("no activation.record: highest numeric version folder wins", () => {
   }
 });
 
-test("registry InstallLocation is parsed and can supply the install root", () => {
+winTest("registry InstallLocation is parsed and can supply the install root", () => {
   const root = makeRoot();
   try {
     const launcher = join(root, "WorkBuddy.exe");
@@ -157,7 +169,7 @@ test("registry InstallLocation is parsed and can supply the install root", () =>
   }
 });
 
-test("discoverWindowsApp resolves the versioned layout end to end", async () => {
+winTest("discoverWindowsApp resolves the versioned layout end to end", async () => {
   const root = makeRoot();
   try {
     const launcher = makeLauncher(root);
@@ -169,7 +181,7 @@ test("discoverWindowsApp resolves the versioned layout end to end", async () => 
   }
 });
 
-test("multiple versions under one root are not ambiguous", async () => {
+winTest("multiple versions under one root are not ambiguous", async () => {
   const root = makeRoot();
   try {
     const launcher = makeLauncher(root);
@@ -183,7 +195,7 @@ test("multiple versions under one root are not ambiguous", async () => {
   }
 });
 
-test("two genuinely distinct install roots remain ambiguous", async () => {
+winTest("two genuinely distinct install roots remain ambiguous", async () => {
   const rootA = makeRoot();
   const rootB = makeRoot();
   try {
@@ -199,7 +211,7 @@ test("two genuinely distinct install roots remain ambiguous", async () => {
   }
 });
 
-test("env override wins over discovery", async () => {
+winTest("env override wins over discovery", async () => {
   const root = makeRoot();
   const override = makeRoot();
   try {
@@ -228,7 +240,7 @@ test("env override wins over discovery", async () => {
   }
 });
 
-test("existing invalid default launcher does not bypass registry discovery", async () => {
+winTest("existing invalid default launcher does not bypass registry discovery", async () => {
   // Production reproducer: atRestKeyProviderFor passes only {product, discovery},
   // and on Windows the default is %LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe —
   // an executable launcher with no version/app.asar. It must not be returned just
@@ -264,7 +276,7 @@ test("existing invalid default launcher does not bypass registry discovery", asy
   }
 });
 
-test("invalid explicit path errors instead of falling back to discovery", async () => {
+winTest("invalid explicit path errors instead of falling back to discovery", async () => {
   const root = makeRoot();
   try {
     const launcher = makeLauncher(root);
@@ -279,7 +291,7 @@ test("invalid explicit path errors instead of falling back to discovery", async 
   }
 });
 
-test("not-found message mentions the versioned layout", async () => {
+winTest("not-found message mentions the versioned layout", async () => {
   const bad = join(makeRoot(), "Unknown.exe");
   await assert.rejects(
     discover(registryDocument(`"${bad}"`)),
